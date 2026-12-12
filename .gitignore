@@ -1,0 +1,5 @@
+.deploy-settings
+.bin/
+.terraform/
+*.tfstate
+*.tfstate.*
