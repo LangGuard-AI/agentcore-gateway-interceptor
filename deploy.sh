@@ -8,7 +8,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS="$HERE/.deploy-settings"
-TF_VERSION="${TF_VERSION:-1.9.8}"
+TF_VERSION=1.9.8 # terraform-release/ has the signed SHA-256 sums of this version
 IAM_WAIT_SECONDS="${IAM_WAIT_SECONDS:-60}"
 TEST_MODEL="${TEST_MODEL:-amazon.nova-2-lite-v1:0}"
 MAX_APPLY_TRIES=3
@@ -34,7 +34,8 @@ ensure_terraform() {
   fi
   TF="$HERE/.bin/terraform"
   [[ -x "$TF" ]] && return
-  local os arch dir zip
+  local os arch dir zip release="$HERE/terraform-release"
+  local sums="$release/terraform_${TF_VERSION}_SHA256SUMS"
   os="$(uname -s | tr '[:upper:]' '[:lower:]')"
   case "$(uname -m)" in
     x86_64 | amd64) arch=amd64 ;;
@@ -43,11 +44,14 @@ ensure_terraform() {
   esac
   say "Getting Terraform $TF_VERSION ($os/$arch) into $HERE/.bin"
   dir="$(mktemp -d)"
+  # CloudShell has gpg but not gpgv. macOS can be without both; the sums in this package apply there too.
+  if command -v gpg >/dev/null; then
+    GNUPGHOME="$dir" gpg --batch --no-options --no-default-keyring --keyring "$release/hashicorp.gpg" \
+      --verify "$sums.sig" "$sums" 2>/dev/null || fail "The HashiCorp signature of $sums is not valid."
+  fi
   zip="terraform_${TF_VERSION}_${os}_${arch}.zip"
   curl -fsSL -o "$dir/$zip" "https://releases.hashicorp.com/terraform/$TF_VERSION/$zip"
-  curl -fsSL -o "$dir/SHA256SUMS" "https://releases.hashicorp.com/terraform/$TF_VERSION/terraform_${TF_VERSION}_SHA256SUMS"
-  # shortcut: checks the SHA-256 sum from releases.hashicorp.com over HTTPS, not the HashiCorp GPG signature of the sums file.
-  (cd "$dir" && grep " $zip\$" SHA256SUMS | { command -v sha256sum >/dev/null && sha256sum -c - || shasum -a 256 -c -; }) >/dev/null ||
+  (cd "$dir" && grep " $zip\$" "$sums" | { command -v sha256sum >/dev/null && sha256sum -c - || shasum -a 256 -c -; }) >/dev/null ||
     fail "The Terraform download does not match its SHA-256 sum."
   mkdir -p "$HERE/.bin"
   unzip -qo "$dir/$zip" terraform -d "$HERE/.bin"
